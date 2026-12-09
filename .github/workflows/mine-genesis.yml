@@ -1,0 +1,144 @@
+name: Mine NovaBit Genesis Block
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  mine:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Mine Genesis Block and update chainparams
+      run: |
+        cat << 'EOF' > mine.cpp
+        #include <openssl/sha.h>
+        #include <cstdint>
+        #include <cstdio>
+        #include <cstring>
+        #include <vector>
+        #include <string>
+        #include <atomic>
+        #include <thread>
+
+        std::vector<uint8_t> sha256d(const uint8_t* data, size_t len) {
+            uint8_t h1[32], h2[32];
+            SHA256(data, len, h1);
+            SHA256(h1, 32, h2);
+            return std::vector<uint8_t>(h2, h2 + 32);
+        }
+
+        std::vector<uint8_t> hex2bytes(const std::string& hex) {
+            std::vector<uint8_t> out;
+            for (size_t i = 0; i < hex.size(); i += 2)
+                out.push_back((uint8_t)strtol(hex.substr(i, 2).c_str(), nullptr, 16));
+            return out;
+        }
+
+        std::string bytes2hex_rev(const uint8_t* data, size_t len) {
+            char buf[65];
+            for (size_t i = 0; i < len; i++)
+                sprintf(buf + i * 2, "%02x", data[len - 1 - i]);
+            buf[len * 2] = 0;
+            return std::string(buf);
+        }
+
+        void push_u32(std::vector<uint8_t>& v, uint32_t x) {
+            for (int i = 0; i < 4; i++) v.push_back((x >> (8 * i)) & 0xff);
+        }
+
+        void push_u64(std::vector<uint8_t>& v, uint64_t x) {
+            for (int i = 0; i < 8; i++) v.push_back((x >> (8 * i)) & 0xff);
+        }
+
+        int main() {
+            std::string ts = "09/Dec/2026 - Built from Block 0 for a quantum-safe, decentralized future.";
+            std::string pub = "04678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38c4f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5f";
+            std::vector<uint8_t> scriptSig = {0x04, 0xff, 0xff, 0x00, 0x1d, 0x01, 0x04, (uint8_t)ts.size()};
+            scriptSig.insert(scriptSig.end(), ts.begin(), ts.end());
+
+            std::vector<uint8_t> scriptPubKey = {0x41};
+            auto pubBytes = hex2bytes(pub);
+            scriptPubKey.insert(scriptPubKey.end(), pubBytes.begin(), pubBytes.end());
+            scriptPubKey.push_back(0xac);
+
+            std::vector<uint8_t> tx;
+            push_u32(tx, 1);
+            tx.push_back(1);
+            for (int i = 0; i < 32; i++) tx.push_back(0);
+            push_u32(tx, 0xffffffff);
+            tx.push_back((uint8_t)scriptSig.size());
+            tx.insert(tx.end(), scriptSig.begin(), scriptSig.end());
+            push_u32(tx, 0xffffffff);
+            tx.push_back(1);
+            push_u64(tx, 2500000000ULL);
+            tx.push_back((uint8_t)scriptPubKey.size());
+            tx.insert(tx.end(), scriptPubKey.begin(), scriptPubKey.end());
+            push_u32(tx, 0);
+
+            auto merkle = sha256d(tx.data(), tx.size());
+            std::string merkleHex = bytes2hex_rev(merkle.data(), 32);
+
+            uint32_t nTime = 1765296000;
+            uint32_t nBits = 0x1d00ffff;
+            std::atomic<bool> found{false};
+            uint32_t winTime = 0, winNonce = 0;
+            uint8_t winHash[32];
+
+            while (!found.load()) {
+                int nThreads = 4;
+                std::vector<std::thread> pool;
+                for (int t = 0; t < nThreads; t++) {
+                    pool.emplace_back([&, t, nTime]() {
+                        uint8_t hdr[80] = {0};
+                        hdr[0] = 1;
+                        memcpy(hdr + 36, merkle.data(), 32);
+                        for (int i = 0; i < 4; i++) hdr[68 + i] = (nTime >> (8 * i)) & 0xff;
+                        for (int i = 0; i < 4; i++) hdr[72 + i] = (nBits >> (8 * i)) & 0xff;
+                        uint8_t h1[32], h2[32];
+                        for (uint64_t nonce = t; nonce <= 0xffffffffULL && !found.load(); nonce += nThreads) {
+                            hdr[76] = nonce & 0xff;
+                            hdr[77] = (nonce >> 8) & 0xff;
+                            hdr[78] = (nonce >> 16) & 0xff;
+                            hdr[79] = (nonce >> 24) & 0xff;
+                            SHA256(hdr, 80, h1);
+                            SHA256(h1, 32, h2);
+                            if (h2[31] == 0 && h2[30] == 0 && h2[29] == 0 && h2[28] == 0) {
+                                if (!found.exchange(true)) {
+                                    winTime = nTime;
+                                    winNonce = (uint32_t)nonce;
+                                    memcpy(winHash, h2, 32);
+                                }
+                                break;
+                            }
+                        }
+                    });
+                }
+                for (auto& th : pool) th.join();
+                if (!found.load()) nTime++;
+            }
+
+            std::string genHex = bytes2hex_rev(winHash, 32);
+            printf("NTIME=%u\nNNONCE=%u\nMERKLE=%s\nGENESIS=%s\n", winTime, winNonce, merkleHex.c_str(), genHex.c_str());
+            FILE* out = fopen("genesis_out.txt", "w");
+            fprintf(out, "%u\n%u\n%s\n%s\n", winTime, winNonce, merkleHex.c_str(), genHex.c_str());
+            fclose(out);
+            return 0;
+        }
+        EOF
+        g++ -O3 mine.cpp -lcrypto -lpthread -o mine && ./mine
+        python3 -c '
+        ntime, nnonce, merkle, genesis = open("genesis_out.txt").read().splitlines()
+        s = open("src/kernel/chainparams.cpp").read()
+        assert "1231006505, 2083236893, 0x1d00ffff, 1, 50 * COIN" in s, "CreateGenesisBlock call not found"
+        assert "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f" in s, "genesis hash not found"
+        assert "4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b" in s, "merkle root not found"
+        s = s.replace("1231006505, 2083236893, 0x1d00ffff, 1, 50 * COIN", f"{ntime}, {nnonce}, 0x1d00ffff, 1, 25 * COIN", 1)
+        s = s.replace("000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f", genesis, 1)
+        s = s.replace("4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b", merkle, 1)
+        open("src/kernel/chainparams.cpp", "w").write(s)
+        print("Updated chainparams.cpp with Genesis:", genesis, "Merkle:", merkle, "Nonce:", nnonce)
+        '
+        rm -f mine.cpp mine genesis_out.txt
+        git config user.name "kishanparmar261285-cpu"
+        git config user.email "kishanparmar261285-cpu@users.noreply.github.com"
+        git add src/kernel/chainparams.cpp
+        git diff --cached --quiet || (git commit -m "Mine and configure NovaBit Genesis Block (Block 0)" && git push)
