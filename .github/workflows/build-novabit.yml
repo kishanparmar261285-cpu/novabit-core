@@ -37,7 +37,11 @@ jobs:
         run: |
           cmake -B build -DENABLE_WALLET=ON -DENABLE_IPC=OFF -DBUILD_GUI=OFF -DBUILD_TESTS=OFF -DBUILD_BENCH=OFF
           cmake --build build -j2
-          mkdir -p release-bin
+          mkdir -p release-bin build/bin
+          for b in bitcoind bitcoin-cli bitcoin-tx bitcoin-wallet; do
+            f=$(find . -maxdepth 4 -type f -name "$b" | head -n 1)
+            if [ -n "$f" ] && [ "$f" != "./build/bin/$b" ]; then cp "$f" "build/bin/$b"; fi
+          done
           cp build/bin/bitcoind release-bin/novabitd
           cp build/bin/bitcoin-cli release-bin/novabit-cli
           cp build/bin/bitcoin-tx release-bin/novabit-tx
