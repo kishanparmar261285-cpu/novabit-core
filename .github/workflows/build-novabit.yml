@@ -15,7 +15,7 @@ jobs:
         fetch-depth: 0
     - name: Restore clean upstream src and apply NovaBit parameters
       run: |
-        BASE=$(git log --grep="Merge bitcoin#" -n 1 --format=%H)
+      BASE=d5e98500f50d1e80c0052dfa5c7b3920447fbf4d
         echo "Restoring src/ from upstream commit: $BASE"
         git checkout "$BASE" -- src/
         python3 -c '
