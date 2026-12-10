@@ -11,19 +11,42 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
-    - name: Apply mined Genesis Block to chainparams
+      with:
+        fetch-depth: 0
+    - name: Restore and configure NovaBit Genesis and consensus
       run: |
+        git checkout 9125718~1 -- src/consensus/amount.h src/validation.cpp src/kernel/chainparams.cpp
         python3 -c '
         import re
-        s = open("src/kernel/chainparams.cpp").read()
-        s, n1 = re.subn(r"CreateGenesisBlock\(\s*1\x27?231\x27?006\x27?505\s*,\s*2\x27?083\x27?236\x27?893\s*,\s*0x1d00ffff\s*,\s*1\s*,\s*50\s*\*\s*COIN\s*\)", "CreateGenesisBlock(1765296001, 1393748072, 0x1d00ffff, 1, 25 * COIN)", s, count=1)
-        s, n2 = re.subn(r"000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f", "00000000b662b664c46b2d5b020d21897abe7dd5d533deb342fd43baaf1e342c", s, count=1)
-        s, n3 = re.subn(r"4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b", "8c6d3e1026968b8d6b68371fd35eac03d229baaf9d75dba753c4a8247712fab6", s, count=1)
-        print("Matches updated:", n1, n2, n3)
-        assert n1 == 1 and n2 == 1 and n3 == 1, f"Failed match counts: {n1}, {n2}, {n3}"
-        open("src/kernel/chainparams.cpp", "w").write(s)
+        def upd(path, rules):
+            with open(path, "r") as f:
+                s = f.read()
+            for idx, (pat, rep) in enumerate(rules):
+                s, n = re.subn(pat, rep, s, count=1)
+                print(f"{path} rule {idx}: {n}")
+                assert n == 1, f"Failed {path} rule {idx}"
+            with open(path, "w") as f:
+                f.write(s)
+
+        upd("src/consensus/amount.h", [
+            (r"MAX_MONEY\{21\x27?000\x27?000 \* COIN\}", "MAX_MONEY{11\x27000\x27000 * COIN}")
+        ])
+        upd("src/validation.cpp", [
+            (r"CAmount nSubsidy = 50 \* COIN;", "CAmount nSubsidy = 25 * COIN;")
+        ])
+        upd("src/kernel/chainparams.cpp", [
+            (r"nSubsidyHalvingInterval = 210\x27?000;", "nSubsidyHalvingInterval = 220\x27000;"),
+            (r"The Times 03/Jan/2009 Chancellor on brink of second bailout for banks", "09/Dec/2026 - Built from Block 0 for a quantum-safe, decentralized future."),
+            (r"pchMessageStart\[0\] = 0xf9;\s*pchMessageStart\[1\] = 0xbe;\s*pchMessageStart\[2\] = 0xb4;\s*pchMessageStart\[3\] = 0xd9;", "pchMessageStart[0] = 0x4e;\n        pchMessageStart[1] = 0x56;\n        pchMessageStart[2] = 0x42;\n        pchMessageStart[3] = 0x01;"),
+            (r"nDefaultPort = 8333;", "nDefaultPort = 19333;"),
+            (r"base58Prefixes\[PUBKEY_ADDRESS\] = std::vector<unsigned char>\(1,\s*0\);", "base58Prefixes[PUBKEY_ADDRESS] = std::vector<unsigned char>(1, 53);"),
+            (r"bech32_hrp = \"bc\";", "bech32_hrp = \"nvb\";"),
+            (r"CreateGenesisBlock\(\s*1\x27?231\x27?006\x27?505\s*,\s*2\x27?083\x27?236\x27?893\s*,\s*0x1d00ffff\s*,\s*1\s*,\s*50\s*\*\s*COIN\s*\)", "CreateGenesisBlock(1765296001, 1393748072, 0x1d00ffff, 1, 25 * COIN)"),
+            (r"000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f", "00000000b662b664c46b2d5b020d21897abe7dd5d533deb342fd43baaf1e342c"),
+            (r"4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b", "8c6d3e1026968b8d6b68371fd35eac03d229baaf9d75dba753c4a8247712fab6")
+        ])
         '
         git config user.name "kishanparmar261285-cpu"
         git config user.email "kishanparmar261285-cpu@users.noreply.github.com"
-        git add src/kernel/chainparams.cpp
-        git diff --cached --quiet || (git commit -m "Configure mined NovaBit Genesis Block (Block 0)" && git push)
+        git add src/consensus/amount.h src/validation.cpp src/kernel/chainparams.cpp
+        git diff --cached --quiet || (git commit -m "Configure NovaBit consensus and mined Genesis Block (Block 0)" && git push)
