@@ -1,5 +1,9 @@
 name: Mine NovaBit Genesis Block
-on: [push, workflow_dispatch]
+on:
+  push:
+    paths:
+      - '.github/workflows/mine-genesis.yml'
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -7,211 +11,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
-    - name: Mine Genesis Block and update chainparams
+    - name: Apply mined Genesis Block to chainparams
       run: |
-        cat << 'EOF' > mine.cpp
-        #include <cstdint>
-        #include <cstdio>
-        #include <cstring>
-        #include <vector>
-        #include <string>
-        #include <atomic>
-        #include <thread>
-        #include <cassert>
-
-        static const uint32_t K[64] = {
-            0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
-            0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
-            0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
-            0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
-            0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
-            0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
-            0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
-            0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
-        };
-
-        inline uint32_t rotr(uint32_t x, uint32_t n) { return (x >> n) | (x << (32 - n)); }
-
-        void sha256_transform(uint32_t state[8], const uint32_t w_in[16]) {
-            uint32_t w[64];
-            for (int i = 0; i < 16; i++) w[i] = w_in[i];
-            for (int i = 16; i < 64; i++) {
-                uint32_t s0 = rotr(w[i-15], 7) ^ rotr(w[i-15], 18) ^ (w[i-15] >> 3);
-                uint32_t s1 = rotr(w[i-2], 17) ^ rotr(w[i-2], 19) ^ (w[i-2] >> 10);
-                w[i] = w[i-16] + s0 + w[i-7] + s1;
-            }
-            uint32_t a = state[0], b = state[1], c = state[2], d = state[3];
-            uint32_t e = state[4], f = state[5], g = state[6], h = state[7];
-            for (int i = 0; i < 64; i++) {
-                uint32_t S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-                uint32_t ch = (e & f) ^ ((~e) & g);
-                uint32_t temp1 = h + S1 + ch + K[i] + w[i];
-                uint32_t S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-                uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
-                uint32_t temp2 = S0 + maj;
-                h = g; g = f; f = e; e = d + temp1;
-                d = c; c = b; b = a; a = temp1 + temp2;
-            }
-            state[0] += a; state[1] += b; state[2] += c; state[3] += d;
-            state[4] += e; state[5] += f; state[6] += g; state[7] += h;
-        }
-
-        uint32_t bswap32(uint32_t x) { return __builtin_bswap32(x); }
-
-        std::vector<uint8_t> sha256_bytes(const std::vector<uint8_t>& msg) {
-            std::vector<uint8_t> m = msg;
-            uint64_t bit_len = (uint64_t)m.size() * 8;
-            m.push_back(0x80);
-            while ((m.size() % 64) != 56) m.push_back(0);
-            for (int i = 7; i >= 0; i--) m.push_back((bit_len >> (i * 8)) & 0xff);
-            uint32_t st[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
-            for (size_t off = 0; off < m.size(); off += 64) {
-                uint32_t w[16];
-                for (int i = 0; i < 16; i++) {
-                    w[i] = ((uint32_t)m[off+i*4]<<24)|((uint32_t)m[off+i*4+1]<<16)|((uint32_t)m[off+i*4+2]<<8)|m[off+i*4+3];
-                }
-                sha256_transform(st, w);
-            }
-            std::vector<uint8_t> out(32);
-            for (int i = 0; i < 8; i++) {
-                out[i*4] = (st[i]>>24)&0xff; out[i*4+1] = (st[i]>>16)&0xff;
-                out[i*4+2] = (st[i]>>8)&0xff; out[i*4+3] = st[i]&0xff;
-            }
-            return out;
-        }
-
-        std::vector<uint8_t> hex2bytes(const std::string& hex) {
-            std::vector<uint8_t> out;
-            for (size_t i = 0; i < hex.size(); i += 2)
-                out.push_back((uint8_t)strtol(hex.substr(i, 2).c_str(), nullptr, 16));
-            return out;
-        }
-
-        std::string bytes2hex_rev(const uint8_t* data, size_t len) {
-            char buf[65];
-            for (size_t i = 0; i < len; i++)
-                sprintf(buf + i * 2, "%02x", data[len - 1 - i]);
-            buf[len * 2] = 0;
-            return std::string(buf);
-        }
-
-        void push_u32(std::vector<uint8_t>& v, uint32_t x) {
-            for (int i = 0; i < 4; i++) v.push_back((x >> (8 * i)) & 0xff);
-        }
-
-        void push_u64(std::vector<uint8_t>& v, uint64_t x) {
-            for (int i = 0; i < 8; i++) v.push_back((x >> (8 * i)) & 0xff);
-        }
-
-        int main() {
-            std::string ts = "09/Dec/2026 - Built from Block 0 for a quantum-safe, decentralized future.";
-            std::string pub = "04678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38c4f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5f";
-            std::vector<uint8_t> scriptSig = {0x04, 0xff, 0xff, 0x00, 0x1d, 0x01, 0x04, (uint8_t)ts.size()};
-            scriptSig.insert(scriptSig.end(), ts.begin(), ts.end());
-
-            std::vector<uint8_t> scriptPubKey = {0x41};
-            auto pubBytes = hex2bytes(pub);
-            scriptPubKey.insert(scriptPubKey.end(), pubBytes.begin(), pubBytes.end());
-            scriptPubKey.push_back(0xac);
-
-            std::vector<uint8_t> tx;
-            push_u32(tx, 1);
-            tx.push_back(1);
-            for (int i = 0; i < 32; i++) tx.push_back(0);
-            push_u32(tx, 0xffffffff);
-            tx.push_back((uint8_t)scriptSig.size());
-            tx.insert(tx.end(), scriptSig.begin(), scriptSig.end());
-            push_u32(tx, 0xffffffff);
-            tx.push_back(1);
-            push_u64(tx, 2500000000ULL);
-            tx.push_back((uint8_t)scriptPubKey.size());
-            tx.insert(tx.end(), scriptPubKey.begin(), scriptPubKey.end());
-            push_u32(tx, 0);
-
-            auto merkle = sha256_bytes(sha256_bytes(tx));
-            std::string merkleHex = bytes2hex_rev(merkle.data(), 32);
-
-            uint8_t hdr64[64] = {0};
-            hdr64[0] = 1;
-            memcpy(hdr64 + 36, merkle.data(), 28);
-            uint32_t midstate[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
-            uint32_t w0[16];
-            for (int i = 0; i < 16; i++)
-                w0[i] = ((uint32_t)hdr64[i*4]<<24)|((uint32_t)hdr64[i*4+1]<<16)|((uint32_t)hdr64[i*4+2]<<8)|hdr64[i*4+3];
-            sha256_transform(midstate, w0);
-
-            uint32_t merkle_tail = ((uint32_t)merkle[28]<<24)|((uint32_t)merkle[29]<<16)|((uint32_t)merkle[30]<<8)|merkle[31];
-            uint32_t nBits_be = 0xffff001d;
-            uint32_t nTime = 1765296000;
-            std::atomic<bool> found{false};
-            uint32_t winTime = 0, winNonce = 0;
-            uint32_t winSt[8];
-
-            int nThreads = std::thread::hardware_concurrency();
-            if (nThreads < 2) nThreads = 4;
-
-            while (!found.load()) {
-                uint32_t nTime_be = bswap32(nTime);
-                std::vector<std::thread> pool;
-                for (int t = 0; t < nThreads; t++) {
-                    pool.emplace_back([&, t, nTime, nTime_be]() {
-                        uint32_t w1[16] = {merkle_tail, nTime_be, nBits_be, 0, 0x80000000, 0,0,0,0,0,0,0,0,0,0, 640};
-                        uint32_t w2[16] = {0,0,0,0,0,0,0,0, 0x80000000, 0,0,0,0,0,0, 256};
-                        for (uint64_t nonce = t; nonce <= 0xffffffffULL && !found.load(); nonce += nThreads) {
-                            w1[3] = bswap32((uint32_t)nonce);
-                            uint32_t st1[8];
-                            memcpy(st1, midstate, sizeof(st1));
-                            sha256_transform(st1, w1);
-                            for (int i = 0; i < 8; i++) w2[i] = st1[i];
-                            uint32_t st2[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
-                            sha256_transform(st2, w2);
-                            if (st2[7] == 0) {
-                                if (!found.exchange(true)) {
-                                    winTime = nTime;
-                                    winNonce = (uint32_t)nonce;
-                                    memcpy(winSt, st2, sizeof(st2));
-                                }
-                                break;
-                            }
-                        }
-                    });
-                }
-                for (auto& th : pool) th.join();
-                if (!found.load()) {
-                    printf("Tried nTime=%u, incrementing...\n", nTime);
-                    fflush(stdout);
-                    nTime++;
-                }
-            }
-
-            uint8_t winHash[32];
-            for (int i = 0; i < 8; i++) {
-                winHash[i*4] = (winSt[i]>>24)&0xff; winHash[i*4+1] = (winSt[i]>>16)&0xff;
-                winHash[i*4+2] = (winSt[i]>>8)&0xff; winHash[i*4+3] = winSt[i]&0xff;
-            }
-            std::string genHex = bytes2hex_rev(winHash, 32);
-            printf("NTIME=%u\nNNONCE=%u\nMERKLE=%s\nGENESIS=%s\n", winTime, winNonce, merkleHex.c_str(), genHex.c_str());
-            FILE* out = fopen("genesis_out.txt", "w");
-            fprintf(out, "%u\n%u\n%s\n%s\n", winTime, winNonce, merkleHex.c_str(), genHex.c_str());
-            fclose(out);
-            return 0;
-        }
-        EOF
-        g++ -O3 -march=native mine.cpp -lpthread -o mine && ./mine
         python3 -c '
-        ntime, nnonce, merkle, genesis = open("genesis_out.txt").read().splitlines()
+        import re
         s = open("src/kernel/chainparams.cpp").read()
-        assert "1231006505, 2083236893, 0x1d00ffff, 1, 50 * COIN" in s, "CreateGenesisBlock call not found"
-        assert "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f" in s, "genesis hash not found"
-        assert "4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b" in s, "merkle root not found"
-        s = s.replace("1231006505, 2083236893, 0x1d00ffff, 1, 50 * COIN", f"{ntime}, {nnonce}, 0x1d00ffff, 1, 25 * COIN", 1)
-        s = s.replace("000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f", genesis, 1)
-        s = s.replace("4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b", merkle, 1)
+        s, n1 = re.subn(r"CreateGenesisBlock\(\s*1\x27?231\x27?006\x27?505\s*,\s*2\x27?083\x27?236\x27?893\s*,\s*0x1d00ffff\s*,\s*1\s*,\s*50\s*\*\s*COIN\s*\)", "CreateGenesisBlock(1765296001, 1393748072, 0x1d00ffff, 1, 25 * COIN)", s, count=1)
+        s, n2 = re.subn(r"000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f", "00000000b662b664c46b2d5b020d21897abe7dd5d533deb342fd43baaf1e342c", s, count=1)
+        s, n3 = re.subn(r"4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b", "8c6d3e1026968b8d6b68371fd35eac03d229baaf9d75dba753c4a8247712fab6", s, count=1)
+        print("Matches updated:", n1, n2, n3)
+        assert n1 == 1 and n2 == 1 and n3 == 1, f"Failed match counts: {n1}, {n2}, {n3}"
         open("src/kernel/chainparams.cpp", "w").write(s)
-        print("Updated chainparams.cpp with Genesis:", genesis, "Merkle:", merkle, "Nonce:", nnonce)
         '
-        rm -f mine.cpp mine genesis_out.txt
         git config user.name "kishanparmar261285-cpu"
         git config user.email "kishanparmar261285-cpu@users.noreply.github.com"
         git add src/kernel/chainparams.cpp
-        git diff --cached --quiet || (git commit -m "Mine and configure NovaBit Genesis Block (Block 0)" && git push)
+        git diff --cached --quiet || (git commit -m "Configure mined NovaBit Genesis Block (Block 0)" && git push)
