@@ -6,6 +6,9 @@ on:
       - 'src/**'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -17,7 +20,7 @@ jobs:
         python3 - << 'EOF'
         with open('src/kernel/chainparams.cpp', 'r') as f:
             code = f.read()
-
+        
         # Look for CreateGenesisBlock(1231006505 inside CMainParams and replace only the first occurrence (Mainnet)
         # Or even safer, replace the one inside CMainParams
         target = 'CreateGenesisBlock(1231006505'
@@ -27,12 +30,12 @@ jobs:
             parts = code.split('class CTestNetParams')
             parts[0] = parts[0].replace(target, replacement, 1)
             code = 'class CTestNetParams'.join(parts)
-
+            
         # Update Mainnet genesis hash and merkle root checks
         code = code.replace('0x000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f', '0x00000000b3159b3222b81f9566e22a957363e521efda02c60681f4978cd94cf5')
         code = code.replace('0x4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b', '0x4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b')
         code = code.replace('genesis = CreateGenesisBlock(1710720000, 2083236893', 'genesis = CreateGenesisBlock(1710720000, 1295100999')
-
+        
         with open('src/kernel/chainparams.cpp', 'w') as f:
             f.write(code)
         print("Scoped Genesis timestamp and nonce to Mainnet only!")
@@ -87,20 +90,21 @@ jobs:
         python3 - << 'EOF'
         with open('src/kernel/chainparams.cpp', 'r') as f:
             code = f.read()
-
+        
         target = 'CreateGenesisBlock(1231006505'
         replacement = 'CreateGenesisBlock(1710720000'
         if target in code:
             parts = code.split('class CTestNetParams')
             parts[0] = parts[0].replace(target, replacement, 1)
             code = 'class CTestNetParams'.join(parts)
-
+            
         code = code.replace('0x000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f', '0x00000000b3159b3222b81f9566e22a957363e521efda02c60681f4978cd94cf5')
         code = code.replace('0x4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b', '0x4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b')
         code = code.replace('genesis = CreateGenesisBlock(1710720000, 2083236893', 'genesis = CreateGenesisBlock(1710720000, 1295100999')
-
+        
         with open('src/kernel/chainparams.cpp', 'w') as f:
             f.write(code)
+        print("Scoped Genesis timestamp and nonce to Mainnet only!")
         EOF
 
     - name: Install Windows cross-compile dependencies
